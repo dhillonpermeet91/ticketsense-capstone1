@@ -18,7 +18,10 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from fastapi.responses import FileResponse
+from pathlib import Path
 
+BASE_DIR = Path(__file__).resolve().parent
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 SMALL = "openai/gpt-oss-20b"
 LARGE = "openai/gpt-oss-120b"
