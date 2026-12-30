@@ -1,0 +1,362 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kartly | TicketSense AI Support</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f3f6fc;
+    color: #172033;
+}
+
+.container {
+    max-width: 850px;
+    margin: 50px auto;
+    padding: 20px;
+}
+
+.header {
+    background: #172554;
+    color: white;
+    padding: 25px;
+    border-radius: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.header h1 {
+    margin: 0;
+}
+
+.online {
+    color: #86efac;
+    font-size: 13px;
+}
+
+.card {
+    background: white;
+    padding: 30px;
+    margin-top: 22px;
+    border-radius: 14px;
+    box-shadow: 0 5px 20px #0000000d;
+}
+
+h2 {
+    margin-top: 0;
+}
+
+textarea {
+    width: 100%;
+    min-height: 120px;
+    padding: 15px;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    font-size: 15px;
+    resize: vertical;
+    font-family: inherit;
+}
+
+textarea:focus {
+    outline: 2px solid #2563eb;
+    border-color: #2563eb;
+}
+
+button {
+    background: #2563eb;
+    color: white;
+    border: none;
+    padding: 13px 22px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    margin-top: 15px;
+}
+
+button:hover {
+    background: #1d4ed8;
+}
+
+button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin-top: 15px;
+}
+
+.examples button {
+    background: #eff6ff;
+    color: #1d4ed8;
+    margin: 0;
+    padding: 9px 12px;
+}
+
+.result {
+    display: none;
+    margin-top: 22px;
+    padding: 22px;
+    background: #f8fafc;
+    border: 1px solid #dbe3ef;
+    border-radius: 10px;
+}
+
+.result h3 {
+    margin-top: 0;
+}
+
+.field {
+    margin: 12px 0;
+    line-height: 1.5;
+}
+
+.field strong {
+    display: block;
+    color: #475569;
+    font-size: 13px;
+    margin-bottom: 4px;
+}
+
+.reply {
+    background: white;
+    padding: 15px;
+    border-radius: 8px;
+    border-left: 4px solid #2563eb;
+}
+
+pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: #172033;
+    color: #dbeafe;
+    padding: 15px;
+    border-radius: 8px;
+    font-size: 12px;
+}
+
+.error {
+    color: #dc2626;
+}
+
+.footer {
+    text-align: center;
+    color: #64748b;
+    margin-top: 25px;
+    font-size: 13px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <div class="header">
+        <div>
+            <h1>📦 Kartly</h1>
+            <p>TicketSense AI Customer Support</p>
+        </div>
+        <span class="online">● AI Support Online</span>
+    </div>
+
+    <div class="card">
+
+        <h2>How can we help you?</h2>
+
+        <p>
+            Enter your order-related question below.
+            Our AI assistant will help you.
+        </p>
+
+        <textarea
+            id="query"
+            placeholder="Example: Where is my order KRT-181720?"
+        ></textarea>
+
+        <div class="examples">
+            <button onclick="setQuery('Where is my order KRT-181720?')">
+                Track order
+            </button>
+
+            <button onclick="setQuery('I want to cancel my order KRT-181720')">
+                Cancel order
+            </button>
+
+            <button onclick="setQuery('I want a refund for order KRT-181720')">
+                Request refund
+            </button>
+
+            <button onclick="setQuery('How long does delivery take?')">
+                Delivery time
+            </button>
+        </div>
+
+        <button id="submitBtn" onclick="submitTicket()">
+            Send Query →
+        </button>
+
+        <div id="status"></div>
+
+        <div class="result" id="result">
+
+            <h3>TicketSense Response</h3>
+
+            <div class="field">
+                <strong>Ticket ID</strong>
+                <span id="ticketId"></span>
+            </div>
+
+            <div class="field">
+                <strong>Detected Intent</strong>
+                <span id="intent"></span>
+            </div>
+
+            <div class="field">
+                <strong>Action</strong>
+                <span id="action"></span>
+            </div>
+
+            <div class="field">
+                <strong>AI Reply</strong>
+                <div class="reply" id="reply"></div>
+            </div>
+
+            <div class="field">
+                <strong>Human Support Required</strong>
+                <span id="human"></span>
+            </div>
+
+            <div class="field">
+                <strong>Request ID</strong>
+                <span id="requestId"></span>
+            </div>
+
+            <h3>API Response JSON</h3>
+            <pre id="jsonResponse"></pre>
+
+        </div>
+
+    </div>
+
+    <div class="footer">
+        Powered by Kartly TicketSense AI
+        <br><br>
+        Your shopping support, simplified.
+    </div>
+
+</div>
+
+<script>
+
+// FastAPI backend URL
+const API_URL = "http://127.0.0.1:8000/tickets";
+
+// Fill example query
+function setQuery(value) {
+    document.getElementById("query").value = value;
+}
+
+// Submit customer ticket
+async function submitTicket() {
+
+    const query = document.getElementById("query").value.trim();
+
+    const status = document.getElementById("status");
+    const result = document.getElementById("result");
+    const submitBtn = document.getElementById("submitBtn");
+
+    if (!query) {
+        status.innerHTML = "<p class='error'>Please enter your query.</p>";
+        return;
+    }
+
+    // Valid JSON request payload
+    const payload = {
+        ticket_id: "KART-" + Date.now(),
+        text: query
+    };
+
+    submitBtn.disabled = true;
+    submitBtn.innerText = "Processing...";
+    status.innerHTML = "Connecting to TicketSense AI...";
+    result.style.display = "none";
+
+    try {
+
+        const response = await fetch(API_URL, {
+
+            method: "POST",
+
+            headers: {
+                "Content-Type": "application/json"
+            },
+
+            body: JSON.stringify(payload)
+
+        });
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(
+                data.error || JSON.stringify(data.details || data)
+            );
+        }
+
+        // Display API response
+        document.getElementById("ticketId").textContent =
+            data.ticket_id || payload.ticket_id;
+
+        document.getElementById("intent").textContent =
+            data.intent || "N/A";
+
+        document.getElementById("action").textContent =
+            data.action || "N/A";
+
+        document.getElementById("reply").textContent =
+            data.reply || "No response available.";
+
+        document.getElementById("human").textContent =
+            data.needs_human ? "Yes – Escalated" : "No";
+
+        document.getElementById("requestId").textContent =
+            data.request_id || "N/A";
+
+        document.getElementById("jsonResponse").textContent =
+            JSON.stringify(data, null, 2);
+
+        result.style.display = "block";
+        status.innerHTML = "✓ Query processed successfully.";
+
+    } catch (error) {
+
+        status.innerHTML =
+            "<p class='error'>Error: " +
+            error.message +
+            "</p>";
+
+    } finally {
+
+        submitBtn.disabled = false;
+        submitBtn.innerText = "Send Query →";
+
+    }
+}
+
+</script>
+
+</body>
+</html>
