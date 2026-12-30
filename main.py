@@ -297,6 +297,10 @@ class TicketOut(BaseModel):
 def make_app(call=llm) -> FastAPI:
     app = FastAPI(title="Kartly TicketSense API", version="1.0.0")
 
+    @app.get("/")
+    def home():
+        return FileResponse(BASE_DIR / "index.html")
+              
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
