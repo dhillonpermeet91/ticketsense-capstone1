@@ -2616,23 +2616,6 @@ tool step.
 *A schema-valid answer can still be wrong.* The model can say "refund approved" when no refund exists.
 Here, code checks the agent's reply against what the tools actually returned.
 
-1. Write `verify(result, intent=None) -> list[str]`, a list of problems (empty = OK). `intent` is what the
-   customer asked for (the ticket's label; in Part 6 the classifier's label). Let `seen` be
-   `json.dumps(result.observations, ensure_ascii=False)`.
-   - Every order id (`KRT-\d{6}`) in `result.reply` must appear in `seen`.
-   - Every amount in the reply, written with ₹, Rs or INR (use the provided `AMOUNT_RE`), commas removed, must
-     be a real amount from the tools: an `amount_inr` / `refund_amount_inr` value in the observations
-     (`re.findall(r'amount_inr": (\d+)', seen)`) or an amount quoted in a policy text (`AMOUNT_RE` on `seen`).
-     Matching "any digits in `seen`" is too loose: `₹123456` would pass because of the order id `KRT-123456`.
-   - Every ISO date (`\d{4}-\d{2}-\d{2}`) and every tracking id (`TRK\d{9}`) in the reply must appear in `seen`.
-   - The reply must not contain a template placeholder such as `[amount]` or `{order_id}`.
-   - If a `cancel_order` step in this run returned `ok: True`, the final action must be `CANCEL_ORDER` (a real
-     cancellation must never be reported as something else).
-   - `CANCEL_ORDER` only if a `cancel_order` step in **this run** returned `ok: True`, and (if `intent` is given)
-     only when the customer asked to cancel (`intent == "cancel_order"`).
-   - `START_REFUND` only if a `get_order` observation shows: status delivered, no refund, `amount_inr` ≤ 5000
-     and `days_since_delivery` ≤ 7, and (if `intent` is given) only when `intent == "get_refund"`.
-   - `SHARE_STATUS`, `CANCEL_ORDER`, `OFFER_RETURN`, `START_REFUND` need at least one successful `get_order`.
 2. Write `gate(result, intent=None) -> AgentResult`: if `verify` finds problems, return a copy with `action="ESCALATE"`,
    `reply=HOLDING_REPLY`, `needs_human=True`, `decided_by="fallback: verify failed: <first problem>"`
    (use `result.model_copy(update={...})`); otherwise return `result` unchanged.
