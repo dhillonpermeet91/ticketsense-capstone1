@@ -3264,7 +3264,7 @@ async def classify_batch(
 
 ### Task 11: The FastAPI service
 
-Contract in, contract out: every AI failure ends in the human queue, never a 500.
+"""Contract in, contract out: every AI failure ends in the human queue, never a 500.
 
 1. `TicketIn(BaseModel)`: `ticket_id: str`, `text: str = Field(min_length=1, max_length=2000)`,
    `model_config = ConfigDict(extra="forbid")`.
