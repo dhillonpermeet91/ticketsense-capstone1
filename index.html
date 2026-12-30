@@ -285,7 +285,7 @@ async function submitTicket() {
 
     // Valid JSON request payload
     const payload = {
-        ticket_id: "KART-" + Date.now(),
+        ticket_id: "KRT-" + Math.floor(1000 + Math.random() * 9000),
         text: query
     };
 
