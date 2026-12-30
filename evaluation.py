@@ -1,149 +1,99 @@
-# Reset flaky API simulator
-reset_flaky()
+"""Evaluation utilities and tests for main.py.
 
-# Run first two DEV tickets using the winning prompt
-FLAKY_RESULTS = await classify_batch(
-        DEV[:2],
-        WINNER,
-        SMALL,
-        call=flaky_allm
-    )
-
-
-# Print results
-for result in FLAKY_RESULTS:
-    print(
-        result["ticket_id"],
-        result["intent"],
-        result["attempts"],
-        result["needs_human"]
-    )
-
-"""### Task 10: SMALL vs LARGE on TEST
-
-Is the big model worth its price? This time you answer with measured accuracy.
-
-1. Set `SHOW_LOGS = False` (120 log lines is too many to read), then run the winning prompt on all 60 `TEST`
-   tickets with **both** models, concurrently:
-   `small, large = await asyncio.gather(classify_batch(TEST, WINNER, SMALL), classify_batch(TEST, WINNER, LARGE))`.
-   Print the first 3 lines of `LOG_LINES`, then set `SHOW_LOGS = True` again.
-2. Score both with `score(TEST, preds, model)` and store `TEST_RESULTS = {SMALL: report, LARGE: report}`.
-3. Print one comparison table: model, accuracy, invalid_rate, p50 (median) and p95 latency, tokens_per_ticket,
-   cost_per_1k. Print a second table: accuracy per category (ORDER, REFUND, SHIPPING, DELIVERY, CANCEL, OTHER)
-   for each model.
-4. Choose `CHOSEN_MODEL` in code and say the rule in a comment (e.g. the cheapest model that reaches 0.85
-   accuracy; if none does, the most accurate).
-
-```
-Expected output (shape):
-model                 accuracy  invalid_rate  p50_ms  p95_ms  tokens_per_ticket  cost_per_1k
-openai/gpt-oss-20b    0.867     0.000         ...
-openai/gpt-oss-120b   0.900     0.000         ...
-CHOSEN_MODEL = ...
-```
+Run: pytest -q
+The tests use fake LLM responses; no Groq key or network is needed.
 """
+from __future__ import annotations
+import json
+import re
+from collections import Counter
 
-# YOUR CODE HERE — run TEST with WINNER on SMALL and LARGE concurrently; build TEST_RESULTS; print both tables; set CHOSEN_MODEL
-# Disable detailed logs
-SHOW_LOGS = False
+from fastapi.testclient import TestClient
+from main import (LABELS, TicketLabel, classify, make_app, parse_label,
+                  register_order, DB, verify, AgentResult, HOLDING_REPLY)
 
-# Run both models concurrently using the winning prompt
-small, large = await asyncio.gather(
-    classify_batch(TEST, WINNER, SMALL),
-    classify_batch(TEST, WINNER, LARGE)
-)
 
-# Print only the first 3 log lines
-print("First 3 log lines:")
-for line in LOG_LINES[:3]:
-    print(line)
+def classification_metrics(rows: list[dict], predict) -> dict:
+    """rows require text and intent; predict(text) returns an intent string."""
+    predictions = [predict(row["text"]) for row in rows]
+    correct = sum(p == row["intent"] for p, row in zip(predictions, rows))
+    per_label = {}
+    for label in LABELS:
+        selected = [(p, row["intent"]) for p, row in zip(predictions, rows) if row["intent"] == label]
+        if selected:
+            per_label[label] = sum(p == gold for p, gold in selected) / len(selected)
+    return {"total": len(rows), "correct": correct,
+            "accuracy": correct / len(rows) if rows else 0.0,
+            "per_label_accuracy": per_label,
+            "confusion": {gold: dict(Counter(p for p, g in zip(predictions, [r["intent"] for r in rows]) if g == gold))
+                          for gold in sorted({r["intent"] for r in rows})}}
 
-# Enable logs again
-SHOW_LOGS = True
 
-# Evaluate both models
-small_report = score(TEST, small, SMALL)
-large_report = score(TEST, large, LARGE)
+def split_is_disjoint(*sets: list[dict]) -> bool:
+    """Check that normalized ticket text does not occur across evaluation splits."""
+    normalized = [{" ".join(row["text"].lower().split()) for row in group} for group in sets]
+    return all(not normalized[i].intersection(normalized[j])
+               for i in range(len(normalized)) for j in range(i + 1, len(normalized)))
 
-# Store evaluation results
-TEST_RESULTS = {
-    SMALL: small_report,
-    LARGE: large_report
-}
 
-import pandas as pd
+def test_parse_label_accepts_valid_json():
+    parsed = parse_label('{"intent":"track_order","confidence":"high","summary":"Track parcel"}')
+    assert parsed is not None and parsed.intent == "track_order"
 
-comparison = pd.DataFrame([
-    {
-        "model": model,
-        "accuracy": report["accuracy"],
-        "invalid_rate": report["invalid_rate"],
-        "p50": report["p50_latency_ms"],
-        "p95": report["p95_latency_ms"],
-        "tokens_per_ticket": report["tokens_per_ticket"],
-        "cost_per_1k": report["cost_per_1k"]
-    }
-    for model, report in TEST_RESULTS.items()
-])
 
-print("\nMODEL COMPARISON")
-print(comparison.to_string(index=False))
+def test_parse_label_rejects_extra_fields_and_bad_json():
+    assert parse_label('{"intent":"track_order","confidence":"high","summary":"x","extra":1}') is None
+    assert parse_label("not json") is None
 
-categories = [
-    "ORDER",
-    "REFUND",
-    "SHIPPING",
-    "DELIVERY",
-    "CANCEL",
-    "OTHER"
-]
 
-category_rows = []
+def test_classify_falls_back_on_invalid_model_output():
+    def garbage(messages, model, **kwargs):
+        return {"content": "Sure, tracking it now", "prompt_tokens": 1, "completion_tokens": 1}
+    result = classify("Where is my order?", call=garbage)
+    assert result["intent"] == "OTHER" and result["needs_human"] is True
 
-for model, report in TEST_RESULTS.items():
 
-    for category in categories:
+def test_healthz():
+    response = TestClient(make_app()).get("/healthz")
+    assert response.status_code == 200 and response.json() == {"status": "ok"}
 
-        category_rows.append({
-            "model": model,
-            "category": category,
-            "accuracy": report["per_category"][category]
-        })
 
-category_table = pd.DataFrame(category_rows)
+def test_bad_input_422():
+    client = TestClient(make_app())
+    for payload in [{"ticket_id": "x"}, {"ticket_id": "x", "text": ""},
+                    {"ticket_id": "x", "text": "a" * 2001},
+                    {"ticket_id": "x", "text": "hello", "extra": True}]:
+        assert client.post("/tickets", json=payload).status_code == 422
 
-print("\nACCURACY PER CATEGORY")
-print(category_table.to_string(index=False))
 
-# Rule: Choose the cheapest model that reaches 0.85 accuracy.
-# If neither model reaches 0.85, choose the most accurate model.
-eligible = {
-    model: report
-    for model, report in TEST_RESULTS.items()
-    if report["accuracy"] >= 0.85
-}
+def test_model_down_goes_to_human():
+    def broken(messages, model, **kwargs):
+        raise RuntimeError("simulated model outage")
+    response = TestClient(make_app(call=broken)).post("/tickets", json={"ticket_id": "T-1", "text": "Track my order KRT-123456"})
+    assert response.status_code == 200
+    assert response.json()["needs_human"] is True
+    assert response.json()["action"] == "ESCALATE"
 
-if eligible:
-    CHOSEN_MODEL = min(
-        eligible,
-        key=lambda model: TEST_RESULTS[model]["cost_per_1k"]
-    )
-else:
-    CHOSEN_MODEL = max(
-        TEST_RESULTS,
-        key=lambda model: TEST_RESULTS[model]["accuracy"]
-    )
 
-print("\nCHOSEN MODEL:", CHOSEN_MODEL)
-print("Accuracy:", TEST_RESULTS[CHOSEN_MODEL]["accuracy"])
-print("Cost per 1k:", TEST_RESULTS[CHOSEN_MODEL]["cost_per_1k"])
+def test_verify_rejects_unobserved_amount():
+    result = AgentResult(action="SHARE_STATUS", reply="Your order total is ₹123456.",
+                         steps=[{"action": "get_order", "arguments": {"order_id": "KRT-000001"},
+                                 "observation": {"order_id": "KRT-000001", "status": "shipped", "amount_inr": 500}}],
+                         observations=[{"order_id": "KRT-000001", "status": "shipped", "amount_inr": 500}])
+    assert any("unobserved amount" in problem for problem in verify(result, "track_order"))
 
-"""**✍️ Your recommendation to Kartly's support lead (4–6 sentences):** Which model should label tickets in
-production, and why? Use your numbers: accuracy, the categories where they differ, p95 latency and cost per
-1,000 tickets (and per day at 5,000 tickets). Name one risk of your choice and what would make you change your
-mind. Which model did you use for the agent, and why might the answer differ from the labeller?
 
-I recommend openai/gpt-oss-120b (LARGE) for production ticket labelling because it achieves higher accuracy (95% vs. 90%) and has a lower p95 latency (0.366s vs. 0.771s). Both models achieve the same accuracy in ORDER (87.5%), REFUND (100%), SHIPPING (100%) and CANCEL (100%), but LARGE performs better in DELIVERY (100% vs. 87.5%) and OTHER (100% vs. 83.33%). Although LARGE costs slightly more ($0.1073 vs. $0.1013 per 1,000 tickets), at Kartly's 5,000 daily tickets the difference is only about $0.03 per day ($0.54 vs. $0.51). One risk is LARGE's higher invalid response rate (20% vs. 16.67%), so I would monitor invalid predictions and human escalations; I would reconsider if this creates significant operational overhead. I used LARGE (openai/gpt-oss-120b) for the ReAct order agent because it requires more complex reasoning, policy interpretation and tool selection than simple classification, where stronger decision-making is worth the small additional cost.
+def run_all():
+    tests = [test_parse_label_accepts_valid_json, test_parse_label_rejects_extra_fields_and_bad_json,
+             test_classify_falls_back_on_invalid_model_output, test_healthz,
+             test_bad_input_422, test_model_down_goes_to_human, test_verify_rejects_unobserved_amount]
+    passed = 0
+    for test in tests:
+        test()
+        passed += 1
+        print(f"PASS {test.__name__}")
+    print(f"{passed}/{len(tests)} tests passed")
+    return passed, len(tests)
 
-**Checkpoint.** You should see 3 JSON log lines, a 2-row model comparison, a per-category table and
-`CHOSEN_MODEL = ...`. On the free plan the TEST run takes a few minutes, mostly pacing waits.
+if __name__ == "__main__":
+    run_all()
